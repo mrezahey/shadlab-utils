@@ -16,7 +16,7 @@ def linear_tongue_camera_alignment(path_to_raw: str, camera_label: str = "side")
 
     # read settings
     event_jsonl_file = [i for i in path_to_raw.glob("*.jsonl") if
-                        "diagnostics" not in str(i) and "spinnaker" not in str(i)]
+                        "diagnostics" not in str(i.name) and "spinnaker" not in str(i.name)]
     assert len(event_jsonl_file) == 1, f"There should be only one event file, but there are {len(event_jsonl_file)}"
     event_jsonl_file = event_jsonl_file[0]
 
@@ -44,7 +44,7 @@ def linear_tongue_camera_alignment(path_to_raw: str, camera_label: str = "side")
     tongue_ref = np.array([(e.din >> int(settings["din_tongue_ttl"])) & 1 for e in eye_tracker_data_list])
 
     # read ttl events from tongue camera
-    ttl_csv = [i for i in path_to_raw.glob("*.csv") if camera_label in str(i) and "metadata" in str(i)]
+    ttl_csv = [i for i in path_to_raw.glob("*.csv") if camera_label in str(i.name) and "metadata" in str(i.name)]
 
     assert len(ttl_csv) == 1, (f"There should be only one metadata file, but there are "
                                f"{len(ttl_csv)} for {camera_label} camera")
