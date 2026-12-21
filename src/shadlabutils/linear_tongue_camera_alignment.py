@@ -5,10 +5,11 @@ import pandas as pd
 from pathlib import Path, PureWindowsPath
 
 from shadlabutils.marmapp_funcs import read_compressed_values, EyeTrackerData
-from shadlabutils.alignment_utils import binary_agreement, fit_clock_mapping
+from shadlabutils.alignment_utils import binary_agreement
+from shadlabutils.camera_alignment_utils import fit_clock_mapping
 from shadlabutils.closest_times import closest_times
 
-score_threshold = 0.85
+score_threshold = 0.93
 
 
 def linear_tongue_camera_alignment(path_to_raw: str, camera_label: str = "side"):
@@ -52,63 +53,20 @@ def linear_tongue_camera_alignment(path_to_raw: str, camera_label: str = "side")
     ttl = pd.read_csv(ttl_csv[0])
 
     # Now do the alignment (side camera)
-    tref_ = time_received[np.diff(tongue_ref, prepend=0) == 1]
-    xref_ = np.ones_like(tref_)
+    tref = time_received[np.diff(tongue_ref, prepend=0) == 1]
 
-    between_ = tref_ + 1e-3  # (tref_[:-1] + tref_[1:]) / 2
-    zeros_ = np.zeros_like(between_)
-    tref = np.zeros((tref_.shape[0] + between_.shape[0],))
-    tref[::2] = tref_
-    tref[1::2] = between_
-    xref = np.zeros((xref_.shape[0] + zeros_.shape[0],))
-    xref[::2] = xref_
-    xref[1::2] = zeros_
-
-    tsig_ = ttl["camera_timestamp"].values * 1e-9
-    xsig_ = np.ones_like(tsig_)
-
-    between_ = tsig_ + 1e-3  # (tsig_[:-1] + tsig_[1:]) / 2
-    zeros_ = np.zeros_like(between_)
-    tsig = np.zeros((tsig_.shape[0] + between_.shape[0],))
-    tsig[::2] = tsig_
-    tsig[1::2] = between_
-    xsig = np.zeros((xsig_.shape[0] + zeros_.shape[0],))
-    xsig[::2] = xsig_
-    xsig[1::2] = zeros_
+    tsig = ttl["camera_timestamp"].values * 1e-9
 
     first_tref_time = tref[tref >= exp_beginning_perf_time][0]
     first_tsig_time = tsig[0]
 
     success = False
     for i_try in range(5):
-        a, b, score = fit_clock_mapping(tref - first_tref_time, xref, tsig - first_tsig_time, xsig,
-                                        drift_ppm=5000, offset_range=(-0.01, 0.01))
+        fit = fit_clock_mapping(tref - first_tref_time, tsig - first_tsig_time, period=0.010, search=(-0.5, 0.5))
+        a, b = fit["a"], fit["b"]
         tsig_aligned = a * (tsig - first_tsig_time) + b + first_tref_time
-
-        diff_sig_0 = closest_times(tsig_aligned[xsig == 0], tref[xref == 0]) - tref[xref == 0]
-        diff_sig_1 = closest_times(tsig_aligned[xsig == 1], tref[xref == 1]) - tref[xref == 1]
-        time_diff = np.zeros_like(tref)
-        time_diff[xref == 0] = diff_sig_0
-        time_diff[xref == 1] = diff_sig_1
-
-        a_corrected, b_corrected = np.polyfit(tref[np.abs(time_diff) < 0.01] - first_tref_time,
-                                              time_diff[np.abs(time_diff) < 0.01], deg=1)
-        err = time_diff - (a_corrected * (tref - first_tref_time) + b_corrected)
-        a_corrected, b_corrected = np.polyfit(tref[np.abs(err) < 0.002] - first_tref_time,
-                                              time_diff[np.abs(err) < 0.002], deg=1)
-        c, d = np.histogram(err[np.abs(err) < 0.01], 100)
-        b_corrected += d[np.argmax(c)]
-        a -= a_corrected
-        b -= b_corrected
-
-        score = -binary_agreement((a, b), tref - first_tref_time, xref, tsig - first_tsig_time, xsig)
-
-        tsig_aligned = a * (tsig - first_tsig_time) + b + first_tref_time
-        diff_sig_0 = closest_times(tsig_aligned[xsig == 0], tref[xref == 0]) - tref[xref == 0]
-        diff_sig_1 = closest_times(tsig_aligned[xsig == 1], tref[xref == 1]) - tref[xref == 1]
-        time_diff = np.zeros_like(tref)
-        time_diff[xref == 0] = diff_sig_0
-        time_diff[xref == 1] = diff_sig_1
+        time_diff = closest_times(tsig_aligned, tref) - tref
+        score = fit["frac_ref_matched"]
 
         if score > score_threshold:
             success = True
