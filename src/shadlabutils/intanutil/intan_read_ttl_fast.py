@@ -1,10 +1,10 @@
-"""Fast, low-memory reader for the digital inputs (board_dig_in_raw) of an
-Intan RHS file.
+"""Fast, low-memory reader for the timestamps (t) and digital inputs
+(board_dig_in_raw) of an Intan RHS file.
 
 Instead of reading every data block one at a time and filling arrays for
 every signal type, this maps the file into memory (nothing is loaded yet)
-and copies out only the 2-byte digital-input word of each sample. Memory
-used is about 2 bytes per sample, and the file is read in one pass.
+and copies out only the 4-byte timestamp and the 2-byte digital-input word
+of each sample. Memory used is about 6 bytes per sample.
 """
 
 import numpy as np
@@ -34,11 +34,13 @@ def _dig_in_offset(header, samples_per_block):
 
 
 def read_all_data_blocks(header, num_samples, num_blocks, fid):
-    """Reads only board_dig_in_raw from the file.
+    """Reads only the timestamps and board_dig_in_raw from the file.
 
-    Same call as before; returns {'board_dig_in_raw': uint16 array of
-    length num_samples}. Each bit of a value is one digital input channel,
-    so (data['board_dig_in_raw'] >> 1) & 1 gives DIGITAL-IN-02, etc.
+    Same call as before; returns a dict with, each of length num_samples:
+      't': int32 timestamps in samples (divide by header['sample_rate']
+           for seconds), the same raw values the original reader gives
+      'board_dig_in_raw': uint16; each bit is one digital input channel,
+           so (data['board_dig_in_raw'] >> 1) & 1 gives DIGITAL-IN-02, etc.
     Leaves fid at the end of the data, so check_end_of_file still works.
     """
     if header['num_board_dig_in_channels'] < 1:
@@ -53,11 +55,16 @@ def read_all_data_blocks(header, num_samples, num_blocks, fid):
     blocks = np.memmap(fid, dtype=np.uint8, mode='r', offset=data_start,
                        shape=(num_blocks, bytes_per_block))
 
+    # Timestamps are the first 4 bytes x samples_per_block of every block,
+    # stored as little-endian signed 32-bit integers (sample numbers).
+    t_bytes = np.array(blocks[:, :4 * samples_per_block])
+    t = t_bytes.view('<i4').reshape(-1)[:num_samples]
+
     # Copy out just the digital-input bytes of every block, then view them
     # as little-endian 16-bit words.
     dig_bytes = np.array(blocks[:, offset:offset + 2 * samples_per_block])
-    del blocks
     dig_in_raw = dig_bytes.view('<u2').reshape(-1)[:num_samples]
+    del blocks
 
     fid.seek(data_start + num_blocks * bytes_per_block)
-    return {'board_dig_in_raw': dig_in_raw}
+    return {'t': t, 'board_dig_in_raw': dig_in_raw}
